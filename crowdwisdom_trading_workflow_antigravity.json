@@ -1,0 +1,1232 @@
+{
+  "name": "CrowdWisdomTrading Antigravity - Production Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "crowdwisdom-agent",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [
+        180,
+        280
+      ],
+      "webhookId": "crowdwisdom-agent-webhook"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body && $json.body.company_domain ? $json.body.company_domain : '' }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "validate-input",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        380,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || {};\nconst rawDomain = String(body.company_domain || '').trim();\n\nconst normalized = rawDomain\n  .replace(/^https?:\\/\\//i, '')\n  .replace(/^www\\./i, '')\n  .replace(/\\/.*$/, '')\n  .toLowerCase();\n\nconst hostParts = normalized.split('.').filter(Boolean);\nconst stem = hostParts.length > 1 ? hostParts[hostParts.length - 2] : (hostParts[0] || 'company');\nconst companyName = stem\n  .split('-')\n  .filter(Boolean)\n  .map((p) => p.charAt(0).toUpperCase() + p.slice(1))\n  .join(' ');\n\nreturn {\n  json: {\n    company_domain: normalized,\n    company_name: companyName || 'Company',\n    run_started_at: new Date().toISOString(),\n    input_payload: body\n  }\n};"
+      },
+      "id": "normalize-domain",
+      "name": "Extract Company Name + Normalize Domain",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  json: {\n    run_status: 'error',\n    error_stage: 'validation',\n    error_message: 'Missing required field: company_domain',\n    company_domain: '',\n    company_name: '',\n    execution_id: $execution.id,\n    input_received: $json.body || {}\n  }\n};"
+      },
+      "id": "prepare-validation-error",
+      "name": "Prepare Validation Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        610,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/1R6sv0xj3xEKMRrgY6AVELoDPhBYFiCpH5psOL21poZA/values/Sheet1!A:Z:append?valueInputOption=USER_ENTERED",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [[new Date().toISOString(), $json.execution_id, $json.error_stage, $json.error_message, $json.company_domain, $json.company_name, JSON.stringify($json.input_received || {})]] }) }}",
+        "options": {}
+      },
+      "id": "log-validation-error",
+      "name": "Log Validation Error (Sheets HTTP POST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        840,
+        460
+      ],
+      "continueOnFail": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'error', message: 'Invalid input. Send JSON body with company_domain.', example: { company_domain: 'www.crowdwisdomtrading.com' }, execution_id: $execution.id } }}"
+      },
+      "id": "respond-invalid-input",
+      "name": "Respond Invalid Input",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        1070,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.tavily.com/search",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer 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"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.company_name + ' products services offers programs pricing differentiators', search_depth: 'advanced', include_answer: true, max_results: 8 }) }}",
+        "options": {}
+      },
+      "id": "research-products",
+      "name": "Research Products (Tavily POST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        840,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.tavily.com/search",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer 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"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.company_name + ' ideal customer profile ICP audience segments pain points objections buying triggers', search_depth: 'advanced', include_answer: true, max_results: 8 }) }}",
+        "options": {}
+      },
+      "id": "research-icp",
+      "name": "Research ICP + Pains (Tavily POST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        840,
+        260
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combinationMode": "mergeByPosition",
+        "options": {}
+      },
+      "id": "merge-research",
+      "name": "Merge Tavily Research",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2.1,
+      "position": [
+        1060,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $('Extract Company Name + Normalize Domain').first().json;\nconst products = $('Research Products (Tavily POST)').first().json;\nconst icp = $('Research ICP + Pains (Tavily POST)').first().json;\n\nconst toText = (obj) => JSON.stringify(obj || {}).slice(0, 12000);\n\nconst userPrompt = [\n  `Company name: ${base.company_name}`,\n  `Company domain: ${base.company_domain}`,\n  '',\n  'Products research (Tavily):',\n  toText(products),\n  '',\n  'ICP and pains research (Tavily):',\n  toText(icp),\n  '',\n  'Generate STRICT JSON with keys:',\n  'summary: { value_proposition, uniqueness, tone_brand_personality }',\n  'social_ad_concepts: array of exactly 5 objects [{ concept_name, headline, body, cta }]',\n  'hooks: array of exactly 10 strings',\n  'final_ad_angles: array of exactly 3 strings',\n  'storyboard: array of exactly 6 scenes where each scene has:',\n  'scene_number (1-6), duration_seconds (5), visual_prompt, image_prompt, pexels_query, on_screen_text, voiceover, camera_style, transition, brand_character_anchor',\n  'Global constraints: keep one consistent brand character and visual language in all scenes.'\n].join('\\n');\n\nreturn {\n  json: {\n    company_name: base.company_name,\n    company_domain: base.company_domain,\n    products_research: toText(products),\n    icp_research: toText(icp),\n    llm_user_prompt: userPrompt\n  }\n};"
+      },
+      "id": "prepare-research-bundle",
+      "name": "Prepare Research Bundle",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1270,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer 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"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'openrouter/auto', temperature: 0.6, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: 'You are a senior direct-response marketer and storyboard director. Output valid JSON only.' }, { role: 'user', content: $json.llm_user_prompt } ] }) }}",
+        "options": {}
+      },
+      "id": "openrouter-primary",
+      "name": "OpenRouter Primary (Auto)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1490,
+        180
+      ],
+      "continueOnFail": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.choices && $json.choices[0] && $json.choices[0].message && $json.choices[0].message.content ? 'ok' : '' }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "check-primary-llm",
+      "name": "Check Primary LLM Success",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1710,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer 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"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'openrouter/auto', temperature: 0.6, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: 'You are a senior direct-response marketer and storyboard director. Output valid JSON only.' }, { role: 'user', content: $('Prepare Research Bundle').first().json.llm_user_prompt } ] }) }}",
+        "options": {}
+      },
+      "id": "openrouter-fallback",
+      "name": "OpenRouter Fallback (Auto)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1920,
+        320
+      ],
+      "continueOnFail": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2500
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $('Prepare Research Bundle').first().json;\nconst resp = $json || {};\nconst warnings = [];\n\nlet raw = resp?.choices?.[0]?.message?.content || '';\nif (!raw) warnings.push('LLM returned empty content; defaults used where needed.');\nif (typeof raw !== 'string') raw = JSON.stringify(raw || {});\n\nraw = raw.trim().replace(/^```json/i, '').replace(/^```/, '').replace(/```$/, '').trim();\n\nlet parsed = {};\ntry {\n  parsed = raw ? JSON.parse(raw) : {};\n} catch (e) {\n  warnings.push('LLM JSON parse failed; applying fallback defaults.');\n  parsed = {};\n}\n\nconst summary = {\n  value_proposition: parsed?.summary?.value_proposition || 'Structured trading education and actionable market guidance.',\n  uniqueness: parsed?.summary?.uniqueness || 'Crowd-driven strategy validation plus practical coaching.',\n  tone_brand_personality: parsed?.summary?.tone_brand_personality || 'Confident, analytical, practical, and no-hype.'\n};\n\nconst concepts = Array.isArray(parsed.social_ad_concepts) ? parsed.social_ad_concepts.slice(0, 5) : [];\nwhile (concepts.length < 5) {\n  concepts.push({\n    concept_name: `Concept ${concepts.length + 1}`,\n    headline: `Trade smarter with ${base.company_name}`,\n    body: 'Actionable market insights with a disciplined framework.',\n    cta: 'Join now'\n  });\n}\n\nconst hooks = Array.isArray(parsed.hooks) ? parsed.hooks.slice(0, 10) : [];\nwhile (hooks.length < 10) hooks.push(`Hook ${hooks.length + 1}: Build confidence before your next trade.`);\n\nconst angles = Array.isArray(parsed.final_ad_angles) ? parsed.final_ad_angles.slice(0, 3) : [];\nwhile (angles.length < 3) angles.push(`Angle ${angles.length + 1}: Turn uncertainty into a repeatable trading plan.`);\n\nconst defaultScenes = [1,2,3,4,5,6].map((n) => ({\n  scene_number: n,\n  duration_seconds: 5,\n  visual_prompt: `Scene ${n}: disciplined trader in a modern trading environment, consistent brand colors, realistic cinematic lighting`,\n  image_prompt: `Photorealistic frame for scene ${n}, same main character, consistent wardrobe and color palette`,\n  pexels_query: n <= 2 ? 'stock market trading desk' : n <= 4 ? 'financial coaching business meeting' : 'successful trader laptop office',\n  on_screen_text: n === 1 ? 'Stop Guessing Your Trades' : n === 6 ? `Start With ${base.company_name}` : `Scene ${n} key message`,\n  voiceover: n === 1 ? 'Most traders lose because they trade without a system.' : n === 6 ? `Visit ${base.company_domain} and trade with a plan.` : `Scene ${n} voiceover line.`,\n  camera_style: n % 2 === 0 ? 'Slow push-in' : 'Cinematic medium shot',\n  transition: n === 6 ? 'Fade to black' : 'Hard cut',\n  brand_character_anchor: `${base.company_name} signature look: consistent mentor character, navy and gold accents, clean analytical mood.`\n}));\n\nconst incomingScenes = Array.isArray(parsed.storyboard) ? parsed.storyboard : [];\nconst storyboard = defaultScenes.map((fallback, idx) => {\n  const scene = incomingScenes[idx] || {};\n  return {\n    scene_number: Number(scene.scene_number || fallback.scene_number),\n    duration_seconds: 5,\n    visual_prompt: String(scene.visual_prompt || fallback.visual_prompt),\n    image_prompt: String(scene.image_prompt || fallback.image_prompt),\n    pexels_query: String(scene.pexels_query || fallback.pexels_query),\n    on_screen_text: String(scene.on_screen_text || fallback.on_screen_text),\n    voiceover: String(scene.voiceover || fallback.voiceover),\n    camera_style: String(scene.camera_style || fallback.camera_style),\n    transition: String(scene.transition || fallback.transition),\n    brand_character_anchor: String(scene.brand_character_anchor || fallback.brand_character_anchor)\n  };\n}).sort((a, b) => a.scene_number - b.scene_number);\n\nreturn {\n  json: {\n    company_name: base.company_name,\n    company_domain: base.company_domain,\n    summary,\n    social_ad_concepts: concepts,\n    hooks,\n    final_ad_angles: angles,\n    storyboard,\n    llm_model_used: resp?.model || 'fallback-defaults',\n    warnings\n  }\n};"
+      },
+      "id": "parse-llm-output",
+      "name": "Parse LLM Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2140,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $json;\nreturn payload.storyboard.map((scene) => ({\n  json: {\n    ...scene,\n    company_name: payload.company_name,\n    company_domain: payload.company_domain\n  }\n}));"
+      },
+      "id": "split-storyboard-scenes",
+      "name": "Split Storyboard Scenes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2360,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.pexels.com/videos/search",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "4akxGbgcIwrzgxyFwEn8jbHzJGLvTeykDrKi0ZK4VJhWfoLEonO3HDfg"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ $json.pexels_query + ' ' + $json.brand_character_anchor }}"
+            },
+            {
+              "name": "orientation",
+              "value": "portrait"
+            },
+            {
+              "name": "per_page",
+              "value": "6"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "pexels-search-scene",
+      "name": "Pexels Scene Search (POST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        2560,
+        60
+      ],
+      "continueOnFail": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combinationMode": "mergeByPosition",
+        "options": {}
+      },
+      "id": "merge-scene-pexels",
+      "name": "Merge Scene + Pexels Result",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2.1,
+      "position": [
+        2760,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const scene = $json;\nconst videos = Array.isArray(scene.videos) ? scene.videos : [];\n\nlet selectedUrl = '';\nlet selectedId = null;\nif (videos.length > 0) {\n  const first = videos[0];\n  const files = Array.isArray(first.video_files) ? first.video_files : [];\n  const picked = files.find((f) => f.quality === 'hd') || files.find((f) => f.width >= 720) || files[0];\n  if (picked?.link) selectedUrl = picked.link;\n  selectedId = first.id || null;\n}\n\nreturn {\n  json: {\n    scene_number: scene.scene_number,\n    duration_seconds: scene.duration_seconds || 5,\n    visual_prompt: scene.visual_prompt,\n    image_prompt: scene.image_prompt,\n    pexels_query: scene.pexels_query,\n    on_screen_text: scene.on_screen_text,\n    voiceover: scene.voiceover,\n    camera_style: scene.camera_style,\n    transition: scene.transition,\n    brand_character_anchor: scene.brand_character_anchor,\n    selected_video_url: selectedUrl,\n    selected_video_id: selectedId,\n    warning: selectedUrl ? '' : `No Pexels result for scene ${scene.scene_number}; using generated fallback clip.`\n  }\n};"
+      },
+      "id": "select-scene-asset",
+      "name": "Select Scene Asset",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2960,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const scenes = $input.all().map((i) => i.json).sort((a, b) => a.scene_number - b.scene_number);\nconst llm = $('Parse LLM Output').first().json;\nconst warnings = [...(llm.warnings || [])];\nfor (const s of scenes) {\n  if (s.warning) warnings.push(s.warning);\n}\n\nconst outputDir = `/Users/anugrahdayal/.n8n-files/crowdwisdom_${Date.now()}`;\nconst outputFilename = `crowdwisdom_30s_${Date.now()}.mp4`;\n\nreturn {\n  json: {\n    company_name: llm.company_name,\n    company_domain: llm.company_domain,\n    summary: llm.summary,\n    social_ad_concepts: llm.social_ad_concepts,\n    hooks: llm.hooks,\n    final_ad_angles: llm.final_ad_angles,\n    storyboard: scenes,\n    llm_model_used: llm.llm_model_used,\n    warnings,\n    output_dir: outputDir,\n    output_filename: outputFilename\n  }\n};"
+      },
+      "id": "aggregate-scene-assets",
+      "name": "Aggregate Scene Assets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3160,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\nconst fallbackUrl = 'https://videos.pexels.com/video-files/7578620/7578620-hd_720_1366_25fps.mp4';\nconst scenes = Array.isArray(data.storyboard) ? [...data.storyboard] : [];\nscenes.sort((a, b) => (a.scene_number || 0) - (b.scene_number || 0));\n\nconst findScene = (num) => scenes.find((s) => Number(s.scene_number) === num) || null;\nconst pickUrl = (sceneNumber) => {\n  const scene = findScene(sceneNumber);\n  return scene?.selected_video_url || fallbackUrl;\n};\n\nconst clip_plan = [\n  { clip_number: 1, scenes: [1, 2], duration_seconds: 10, source_url: pickUrl(1) },\n  { clip_number: 2, scenes: [3, 4], duration_seconds: 10, source_url: pickUrl(3) },\n  { clip_number: 3, scenes: [5, 6], duration_seconds: 10, source_url: pickUrl(5) }\n];\n\nconst outputDir = data.output_dir || `/Users/anugrahdayal/.n8n-files/crowdwisdom_${Date.now()}`;\nconst outputFilename = data.output_filename || `crowdwisdom_30s_${Date.now()}.mp4`;\nconst finalVideoPath = `${outputDir}/${outputFilename}`;\n\nconst escapeSingle = (v) => `'${String(v).replace(/'/g, `'\\\\''`)}'`;\nconst clipPaths = clip_plan.map((c) => `${outputDir}/clip_${c.clip_number}.mp4`);\n\nconst ffmpegClipCommand = (sourceUrl, clipPath) => [\n  'ffmpeg -y -hide_banner -loglevel error',\n  `-ss 0 -t 10 -i ${escapeSingle(sourceUrl)}`,\n  '-vf \"scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,format=yuv420p\"',\n  '-r 25 -an -c:v libx264 -preset veryfast -crf 23',\n  `${escapeSingle(clipPath)}`\n].join(' ');\n\nconst concatCommand = [\n  'ffmpeg -y -hide_banner -loglevel error',\n  `-i ${escapeSingle(clipPaths[0])}`,\n  `-i ${escapeSingle(clipPaths[1])}`,\n  `-i ${escapeSingle(clipPaths[2])}`,\n  '-filter_complex \"[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]\"',\n  '-map \"[v]\" -an -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -movflags +faststart',\n  `${escapeSingle(finalVideoPath)}`\n].join(' ');\n\nconst ffmpegCommand = [\n  `mkdir -p ${escapeSingle(outputDir)}`,\n  ffmpegClipCommand(clip_plan[0].source_url, clipPaths[0]),\n  ffmpegClipCommand(clip_plan[1].source_url, clipPaths[1]),\n  ffmpegClipCommand(clip_plan[2].source_url, clipPaths[2]),\n  concatCommand\n].join(' && ');\n\nreturn {\n  json: {\n    ...data,\n    output_dir: outputDir,\n    output_filename: outputFilename,\n    clip_plan,\n    clip_paths: clipPaths,\n    final_video_path: finalVideoPath,\n    ffmpeg_command: ffmpegCommand,\n    render_mode: 'local_ffmpeg_execute_command',\n    final_video_duration_seconds: 30\n  }\n};"
+      },
+      "id": "build-ffmpeg-plan",
+      "name": "Build Render Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3370,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "executeOnce": true,
+        "command": "={{ $json.ffmpeg_command }}"
+      },
+      "id": "execute-ffmpeg",
+      "name": "Render Clips + Final Video (FFmpeg)",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        3590,
+        180
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combinationMode": "mergeByPosition",
+        "options": {}
+      },
+      "id": "merge-ffmpeg-context",
+      "name": "Merge FFmpeg Output + Context",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2.1,
+      "position": [
+        3810,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.error ? $json.error : '' }}",
+              "operation": "isEmpty"
+            }
+          ],
+          "number": [
+            {
+              "value1": "={{ Number($json.exitCode || 0) }}",
+              "operation": "equal",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "check-ffmpeg-success",
+      "name": "Check FFmpeg Success",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        4030,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "={{ $json.final_video_path }}",
+        "options": {
+          "dataPropertyName": "data",
+          "mimeType": "video/mp4",
+          "fileName": "={{ $json.output_filename }}"
+        }
+      },
+      "id": "read-final-video",
+      "name": "Read Final Video (Binary)",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        4250,
+        80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id,name,webViewLink",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "video/mp4"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {}
+      },
+      "id": "upload-drive",
+      "name": "Upload Final Video to Google Drive (HTTP POST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        4470,
+        80
+      ],
+      "continueOnFail": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://www.googleapis.com/drive/v3/files/' + $('Upload Final Video to Google Drive (HTTP POST)').first().json.id + '/permissions' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ role: 'reader', type: 'anyone' }) }}",
+        "options": {}
+      },
+      "id": "set-drive-permission",
+      "name": "Set Drive File Public Permission (HTTP POST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        4910,
+        80
+      ],
+      "continueOnFail": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.id ? $json.id : '' }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "check-drive-upload",
+      "name": "Check Drive Upload Success",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        4690,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ctx = $('Merge FFmpeg Output + Context').first().json;\nconst upload = $('Upload Final Video to Google Drive (HTTP POST)').first().json;\nconst permissionResponse = $json;\nconst fileId = upload.id;\nconst link = upload.webViewLink || `https://drive.google.com/file/d/${fileId}/view`;\n\nconst warnings = [...(ctx.warnings || [])];\nif (permissionResponse?.error) warnings.push('Drive permission update failed; open may require logged-in owner account.');\n\nreturn {\n  json: {\n    execution_id: $execution.id,\n    company_name: ctx.company_name,\n    company_domain: ctx.company_domain,\n    summary: ctx.summary,\n    social_ad_concepts: ctx.social_ad_concepts,\n    hooks: ctx.hooks,\n    final_ad_angles: ctx.final_ad_angles,\n    storyboard: ctx.storyboard,\n    warnings,\n    llm_model_used: ctx.llm_model_used,\n    drive_file_id: fileId,\n    drive_video_link: link,\n    output_filename: ctx.output_filename,\n    final_video_duration_seconds: 30\n  }\n};"
+      },
+      "id": "build-drive-link",
+      "name": "Build Drive Link + Final Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5130,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/1R6sv0xj3xEKMRrgY6AVELoDPhBYFiCpH5psOL21poZA/values/Sheet1!A:Z:append?valueInputOption=USER_ENTERED",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [[new Date().toISOString(), $json.execution_id, $json.company_name, $json.company_domain, 'success', $json.drive_video_link, $json.output_filename, $json.final_video_duration_seconds, $json.llm_model_used, ($json.warnings || []).join(' | ')]] }) }}",
+        "options": {}
+      },
+      "id": "log-success-sheets",
+      "name": "Log Success Run (Sheets HTTP POST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        5130,
+        20
+      ],
+      "continueOnFail": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "jsCode": "const finalData = $('Build Drive Link + Final Payload').first().json;\nconst sheetResp = $json;\n\nreturn {\n  json: {\n    status: 'success',\n    execution_id: finalData.execution_id,\n    company_name: finalData.company_name,\n    company_domain: finalData.company_domain,\n    summary: finalData.summary,\n    social_ad_concepts: finalData.social_ad_concepts,\n    hooks: finalData.hooks,\n    final_ad_angles: finalData.final_ad_angles,\n    storyboard: finalData.storyboard,\n    final_video: {\n      drive_file_id: finalData.drive_file_id,\n      drive_video_link: finalData.drive_video_link,\n      duration_seconds: finalData.final_video_duration_seconds\n    },\n    google_sheets_log: {\n      status: sheetResp.error ? 'warning' : 'logged',\n      response: sheetResp\n    },\n    warnings: finalData.warnings || []\n  }\n};"
+      },
+      "id": "prepare-success-response",
+      "name": "Prepare Success Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5350,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{$json}}"
+      },
+      "id": "respond-success",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        5570,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ctx = $('Merge FFmpeg Output + Context').first().json;\n\nreturn {\n  json: {\n    run_status: 'error',\n    error_stage: 'video_render',\n    error_message: String(ctx.error || ctx.stderr || ctx.stdout || 'FFmpeg failed with non-zero exit code'),\n    execution_id: $execution.id,\n    company_name: ctx.company_name || '',\n    company_domain: ctx.company_domain || ''\n  }\n};"
+      },
+      "id": "prepare-runtime-error",
+      "name": "Prepare Runtime Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4250,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/1R6sv0xj3xEKMRrgY6AVELoDPhBYFiCpH5psOL21poZA/values/Sheet1!A:Z:append?valueInputOption=USER_ENTERED",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [[new Date().toISOString(), $json.execution_id, $json.error_stage, $json.error_message, $json.company_domain, $json.company_name]] }) }}",
+        "options": {}
+      },
+      "id": "log-runtime-error",
+      "name": "Log Runtime Error (Sheets HTTP POST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        4470,
+        300
+      ],
+      "continueOnFail": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'error', execution_id: $json.execution_id, error_stage: $json.error_stage, error_message: $json.error_message } }}"
+      },
+      "id": "respond-runtime-error",
+      "name": "Respond Runtime Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        4690,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": "={{ $env.CWT_VIDEO_SUBWORKFLOW_ID }}",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "storyboard": "={{ $json.storyboard }}",
+            "output_dir": "={{ $json.output_dir }}",
+            "output_filename": "={{ $json.output_filename }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "optional-subworkflow-hook",
+      "name": "Optional Execute Workflow - Video Subflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [
+        3580,
+        420
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const ctx = $('Merge FFmpeg Output + Context').first().json;\n\nreturn {\n  json: {\n    run_status: 'error',\n    error_stage: 'google_drive_upload',\n    error_message: JSON.stringify($json),\n    execution_id: $execution.id,\n    company_name: ctx.company_name || '',\n    company_domain: ctx.company_domain || ''\n  }\n};"
+      },
+      "id": "prepare-upload-error",
+      "name": "Prepare Upload Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4910,
+        190
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/1R6sv0xj3xEKMRrgY6AVELoDPhBYFiCpH5psOL21poZA/values/Sheet1!A:Z:append?valueInputOption=USER_ENTERED",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [[new Date().toISOString(), $json.execution_id, $json.error_stage, $json.error_message, $json.company_domain, $json.company_name]] }) }}",
+        "options": {}
+      },
+      "id": "log-upload-error",
+      "name": "Log Upload Error (Sheets HTTP POST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        5130,
+        190
+      ],
+      "continueOnFail": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'error', execution_id: $json.execution_id, error_stage: $json.error_stage, error_message: 'Drive upload failed. See Sheets Errors tab for details.' } }}"
+      },
+      "id": "respond-upload-error",
+      "name": "Respond Upload Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        5350,
+        190
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validate Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input": {
+      "main": [
+        [
+          {
+            "node": "Extract Company Name + Normalize Domain",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Validation Error": {
+      "main": [
+        [
+          {
+            "node": "Log Validation Error (Sheets HTTP POST)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Validation Error (Sheets HTTP POST)": {
+      "main": [
+        [
+          {
+            "node": "Respond Invalid Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Company Name + Normalize Domain": {
+      "main": [
+        [
+          {
+            "node": "Research Products (Tavily POST)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Research ICP + Pains (Tavily POST)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research Products (Tavily POST)": {
+      "main": [
+        [
+          {
+            "node": "Merge Tavily Research",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research ICP + Pains (Tavily POST)": {
+      "main": [
+        [
+          {
+            "node": "Merge Tavily Research",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Tavily Research": {
+      "main": [
+        [
+          {
+            "node": "Prepare Research Bundle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Research Bundle": {
+      "main": [
+        [
+          {
+            "node": "OpenRouter Primary (Auto)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Primary (Auto)": {
+      "main": [
+        [
+          {
+            "node": "Check Primary LLM Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Primary LLM Success": {
+      "main": [
+        [
+          {
+            "node": "Parse LLM Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenRouter Fallback (Auto)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Fallback (Auto)": {
+      "main": [
+        [
+          {
+            "node": "Parse LLM Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse LLM Output": {
+      "main": [
+        [
+          {
+            "node": "Split Storyboard Scenes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Storyboard Scenes": {
+      "main": [
+        [
+          {
+            "node": "Pexels Scene Search (POST)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge Scene + Pexels Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pexels Scene Search (POST)": {
+      "main": [
+        [
+          {
+            "node": "Merge Scene + Pexels Result",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Scene + Pexels Result": {
+      "main": [
+        [
+          {
+            "node": "Select Scene Asset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Scene Asset": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Scene Assets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Scene Assets": {
+      "main": [
+        [
+          {
+            "node": "Build Render Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Render Plan": {
+      "main": [
+        [
+          {
+            "node": "Render Clips + Final Video (FFmpeg)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge FFmpeg Output + Context",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Render Clips + Final Video (FFmpeg)": {
+      "main": [
+        [
+          {
+            "node": "Merge FFmpeg Output + Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge FFmpeg Output + Context": {
+      "main": [
+        [
+          {
+            "node": "Check FFmpeg Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check FFmpeg Success": {
+      "main": [
+        [
+          {
+            "node": "Read Final Video (Binary)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Runtime Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Final Video (Binary)": {
+      "main": [
+        [
+          {
+            "node": "Upload Final Video to Google Drive (HTTP POST)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Final Video to Google Drive (HTTP POST)": {
+      "main": [
+        [
+          {
+            "node": "Check Drive Upload Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Drive Upload Success": {
+      "main": [
+        [
+          {
+            "node": "Set Drive File Public Permission (HTTP POST)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Upload Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Drive File Public Permission (HTTP POST)": {
+      "main": [
+        [
+          {
+            "node": "Build Drive Link + Final Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Drive Link + Final Payload": {
+      "main": [
+        [
+          {
+            "node": "Log Success Run (Sheets HTTP POST)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Success Run (Sheets HTTP POST)": {
+      "main": [
+        [
+          {
+            "node": "Prepare Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Success Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Runtime Error": {
+      "main": [
+        [
+          {
+            "node": "Log Runtime Error (Sheets HTTP POST)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Runtime Error (Sheets HTTP POST)": {
+      "main": [
+        [
+          {
+            "node": "Respond Runtime Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Upload Error": {
+      "main": [
+        [
+          {
+            "node": "Log Upload Error (Sheets HTTP POST)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Upload Error (Sheets HTTP POST)": {
+      "main": [
+        [
+          {
+            "node": "Respond Upload Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "active": false,
+  "versionId": "1"
+}
